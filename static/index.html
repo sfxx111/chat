@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>流式 AI 问答</title>
+
+    <style>
+        body {
+            max-width: 720px;
+            margin: 40px auto;
+            padding: 0 16px;
+            font-family: sans-serif;
+            line-height: 1.6;
+        }
+
+        textarea {
+            box-sizing: border-box;
+            width: 100%;
+            min-height: 100px;
+            padding: 12px;
+            font: inherit;
+        }
+
+        button {
+            margin-top: 12px;
+            padding: 8px 16px;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            cursor: not-allowed;
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: end;
+        }
+
+        .model-control {
+            display: grid;
+            gap: 4px;
+            margin-right: auto;
+        }
+
+        select {
+            min-width: 180px;
+            padding: 8px;
+            font: inherit;
+        }
+
+        #status {
+            color: #555;
+        }
+
+        #output {
+            min-height: 160px;
+            padding: 16px;
+            border: 1px solid #ccc;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>流式 AI 问答</h1>
+
+    <form id="chatForm">
+        <textarea id="messageInput" placeholder="请输入问题" required></textarea>
+
+        <div class="controls">
+            <label class="model-control" for="modelSelect">
+                <span>模型</span>
+                <select id="modelSelect"></select>
+            </label>
+
+            <button id="sendButton" type="submit">
+                发送
+            </button>
+
+            <button id="stopButton" type="button" disabled>
+                停止
+            </button>
+        </div>
+    </form>
+
+    <p id="status">准备就绪</p>
+    <pre id="output"></pre>
+
+    <script>
+        const chatForm = document.querySelector("#chatForm");
+        const messageInput = document.querySelector("#messageInput");
+        const modelSelect = document.querySelector("#modelSelect");
+        const sendButton = document.querySelector("#sendButton");
+        const stopButton = document.querySelector("#stopButton");
+        const statusElement = document.querySelector("#status");
+        const outputElement = document.querySelector("#output");
+        let abortController = null;
+
+        function setGenerating(isGenerating) {
+            messageInput.disabled = isGenerating;
+            modelSelect.disabled = isGenerating;
+            sendButton.disabled = isGenerating;
+            stopButton.disabled = !isGenerating;
+        }
+
+        async function loadModels() {
+            try {
+                const response = await fetch("/api/models");
+
+                if (!response.ok) {
+                    throw new Error(`请求失败：${response.status}`);
+                }
+
+                const result = await response.json();
+                modelSelect.replaceChildren();
+
+                for (const model of result.models) {
+                    const option = document.createElement("option");
+                    option.value = model;
+                    option.textContent = model;
+                    option.selected = model === result.default;
+                    modelSelect.append(option);
+                }
+
+                if (result.models.length === 0) {
+                    throw new Error("后端没有配置可用模型");
+                }
+            } catch (error) {
+                modelSelect.disabled = true;
+                sendButton.disabled = true;
+                statusElement.textContent = `模型列表加载失败：${error.message}`;
+            }
+        }
+
+        function parseSseEvent(eventText) {
+                let eventName = "message";
+                const dataLines = [];
+
+                const lines = eventText.split(/\r?\n/);
+
+                for (const line of lines) {
+                    if (line.startsWith("event:")) {
+                        eventName = line.slice(6).trim();
+                    } else if (line.startsWith("data:")) {
+                        dataLines.push(
+                            line.slice(5).trimStart(),
+                        );
+                    }
+                }
+
+                if (dataLines.length === 0) {
+                    return null;
+                }
+
+                const dataText = dataLines.join("\n");
+
+                return {
+                    event: eventName,
+                    data: JSON.parse(dataText),
+                };
+            }
+
+        chatForm.addEventListener("submit", async (event) => {
+            event.preventDefault();
+
+            const message = messageInput.value.trim();
+
+            if (!message) {
+                statusElement.textContent = "请输入问题";
+                return;
+            }
+
+            outputElement.textContent = "";
+            statusElement.textContent = "正在生成...";
+            setGenerating(true);
+            abortController = new AbortController();
+
+            try {
+                const response = await fetch("/api/chat/stream", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        message: message,
+                        model: modelSelect.value,
+                    }),
+                    signal: abortController.signal,
+                });
+
+                if (!response.ok) {
+                    throw new Error(`请求失败：${response.status}`);
+                }
+
+                if (!response.body) {
+                    throw new Error("当前浏览器不支持流式响应");
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder("utf-8");
+
+                let buffer = "";
+                let receivedDoneEvent = false;
+
+                while (true) {
+                    const result = await reader.read();
+
+                    if (result.done) {
+                        buffer += decoder.decode();
+                        break;
+                    }
+
+                    buffer += decoder.decode(
+                        result.value,
+                        { stream: true },
+                    );
+
+                    const eventTexts = buffer.split(/\r?\n\r?\n/);
+
+                    buffer = eventTexts.pop() ?? "";
+
+                    for (const eventText of eventTexts) {
+                        const sseEvent = parseSseEvent(eventText);
+
+                        if (!sseEvent) {
+                            continue;
+                        }
+
+                        if (sseEvent.event === "message") {
+                            outputElement.textContent +=
+                                sseEvent.data.content;
+                        } else if (sseEvent.event === "done") {
+                            receivedDoneEvent = true;
+                            statusElement.textContent = "生成完成";
+                        } else if (sseEvent.event === "error") {
+                            throw new Error(
+                                sseEvent.data.message,
+                            );
+                        }
+                    }
+                }
+
+                if (!receivedDoneEvent) {
+                    throw new Error("连接已结束，但没有收到完成事件");
+                }
+            } catch (error) {
+                if (error.name === "AbortError") {
+                    statusElement.textContent = "已停止生成";
+                } else {
+                    statusElement.textContent = `发生错误：${error.message}`;
+                }
+            } finally {
+                abortController = null;
+                setGenerating(false);
+                messageInput.focus();
+            }
+        });
+
+        stopButton.addEventListener("click", () => {
+            abortController?.abort();
+        });
+
+        loadModels();
+    </script>
+</body>
+
+</html>
