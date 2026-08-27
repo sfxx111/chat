@@ -118,12 +118,29 @@ class Database:
                     PRIMARY KEY (task_id, event_id)
                 );
 
+                CREATE TABLE IF NOT EXISTS interviews (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    company TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    interview_at TEXT NOT NULL,
+                    interview_type TEXT NOT NULL DEFAULT 'online',
+                    status TEXT NOT NULL DEFAULT 'scheduled',
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    CHECK (interview_type IN ('online', 'onsite', 'phone', 'other')),
+                    CHECK (status IN ('scheduled', 'completed', 'cancelled'))
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_messages_conversation
                     ON messages(conversation_id, created_at);
                 CREATE INDEX IF NOT EXISTS idx_conversations_updated
                     ON conversations(updated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_user_skills_user
                     ON user_skills(user_id, is_primary DESC, updated_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_interviews_user_time
+                    ON interviews(user_id, interview_at);
                 """
             )
 
@@ -567,6 +584,73 @@ class Database:
             cursor = connection.execute(
                 "DELETE FROM conversations WHERE id=? AND user_id=?",
                 (conversation_id, user_id),
+            )
+            return cursor.rowcount > 0
+
+    def create_interview(
+        self,
+        user_id: str,
+        company: str,
+        role: str,
+        interview_at: str,
+        interview_type: str,
+        notes: str,
+    ) -> dict[str, Any]:
+        interview_id = str(uuid4())
+        with self._lock, self.connect() as connection:
+            connection.execute(
+                "INSERT INTO interviews(id, user_id, company, role, interview_at, interview_type, notes) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    interview_id,
+                    user_id,
+                    company,
+                    role,
+                    interview_at,
+                    interview_type,
+                    notes,
+                ),
+            )
+            row = connection.execute(
+                "SELECT * FROM interviews WHERE id=? AND user_id=?",
+                (interview_id, user_id),
+            ).fetchone()
+            return dict(row)
+
+    def list_interviews(self, user_id: str) -> list[dict[str, Any]]:
+        with self._lock, self.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM interviews WHERE user_id=? "
+                "ORDER BY status='scheduled' DESC, interview_at ASC",
+                (user_id,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def update_interview_status(
+        self, user_id: str, interview_id: str, status: str, notes: str | None = None
+    ) -> dict[str, Any] | None:
+        assignments = ["status=?", "updated_at=CURRENT_TIMESTAMP"]
+        values: list[Any] = [status]
+        if notes is not None:
+            assignments.insert(1, "notes=?")
+            values.append(notes)
+        values.extend([interview_id, user_id])
+        with self._lock, self.connect() as connection:
+            connection.execute(
+                f"UPDATE interviews SET {', '.join(assignments)} WHERE id=? AND user_id=?",
+                values,
+            )
+            row = connection.execute(
+                "SELECT * FROM interviews WHERE id=? AND user_id=?",
+                (interview_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_interview(self, user_id: str, interview_id: str) -> bool:
+        with self._lock, self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM interviews WHERE id=? AND user_id=?",
+                (interview_id, user_id),
             )
             return cursor.rowcount > 0
 

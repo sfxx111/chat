@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 from app.core.database import database
 from app.core.exceptions import LLMServiceError
-from app.services import llm
+from app.services import agent
 from app.services.prompting import extract_explicit_skills, extract_profile
 from app.schemas.chat import ConversationProfile, UserPreferences
 
@@ -207,7 +207,7 @@ class ChatTaskStore:
         task.status = "running"
         database.update_task_status(task.id, "running")
         try:
-            async for content in llm.stream_completion(
+            async for content in agent.stream_response(
                 task.message,
                 task.model,
                 task.preferences,
