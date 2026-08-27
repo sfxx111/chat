@@ -5,8 +5,8 @@ interface BrandMarkProps {
 
 export function BrandMark({ size = "small" }: BrandMarkProps) {
   return (
-    <span className={`brand-mark brand-mark-${size}`} aria-label="虾聊">
-      <span aria-hidden="true">🦐</span>
+    <span className={`brand-mark brand-mark-${size}`} aria-label="研效 AI">
+      <span aria-hidden="true">AI</span>
     </span>
   );
 }

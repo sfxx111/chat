@@ -35,8 +35,8 @@ export function Sidebar({
       <div className="sidebar-brand">
         <BrandMark />
         <div>
-          <strong>虾聊</strong>
-          <span>XiaXia AI</span>
+          <strong>研效 AI</strong>
+          <span>AI Dev Assistant</span>
         </div>
         <button className="quiet-icon sidebar-close" type="button" title="收起侧栏" onClick={onClose}>
           <PanelLeftClose size={18} />

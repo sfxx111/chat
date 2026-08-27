@@ -74,3 +74,18 @@ export interface ModelListResponse {
   models: string[];
   default: string | null;
 }
+
+export type InterviewType = "online" | "onsite" | "phone" | "other";
+export type InterviewStatus = "scheduled" | "completed" | "cancelled";
+
+export interface InterviewItem {
+  id: string;
+  company: string;
+  role: string;
+  interview_at: string;
+  interview_type: InterviewType;
+  status: InterviewStatus;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}

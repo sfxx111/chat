@@ -5,7 +5,7 @@ import pytest
 
 from app.main import app
 from app.core.exceptions import LLMServiceError
-from app.services import llm
+from app.services import agent
 from app.services.chat_tasks import ChatTask, ChatTaskStore, chat_task_store
 
 
@@ -72,6 +72,38 @@ def test_models_do_not_expose_credentials() -> None:
     assert "api_key" not in response.json()
 
 
+def test_interview_schedule_crud() -> None:
+    created = client.post(
+        "/api/career/interviews",
+        json={
+            "company": "Example",
+            "role": "后端实习生",
+            "interview_at": "2026-08-20T10:00",
+            "interview_type": "online",
+            "notes": "重点准备 FastAPI 项目",
+        },
+    )
+    assert created.status_code == 201
+    item = created.json()
+    assert item["company"] == "Example"
+    assert item["status"] == "scheduled"
+
+    listed = client.get("/api/career/interviews")
+    assert listed.status_code == 200
+    assert any(interview["id"] == item["id"] for interview in listed.json())
+
+    updated = client.patch(
+        f"/api/career/interviews/{item['id']}",
+        json={"status": "completed", "notes": "一面已完成"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["status"] == "completed"
+    assert updated.json()["notes"] == "一面已完成"
+
+    deleted = client.delete(f"/api/career/interviews/{item['id']}")
+    assert deleted.status_code == 204
+
+
 def test_stream_rejects_model_outside_allowlist() -> None:
     response = client.post(
         "/api/chat/tasks",
@@ -96,7 +128,7 @@ def test_task_stream_can_replay_after_event_id(
         for content in ["你", "好"]:
             yield content
 
-    monkeypatch.setattr(llm, "stream_completion", fake_stream)
+    monkeypatch.setattr(agent.llm, "stream_completion", fake_stream)
     created = client.post(
         "/api/chat/tasks", json={"message": "test", "model": "test-model"}
     )
@@ -145,7 +177,7 @@ def test_failed_task_is_available_as_snapshot(
             yield ""
         raise LLMServiceError("模型暂时不可用")
 
-    monkeypatch.setattr(llm, "stream_completion", failed_stream)
+    monkeypatch.setattr(agent.llm, "stream_completion", failed_stream)
     created = client.post(
         "/api/chat/tasks", json={"message": "test", "model": "test-model"}
     )
@@ -188,7 +220,7 @@ def test_conversation_profile_is_reused_on_later_task(
         received_languages.append(profile.programming_language if profile else None)
         yield "ok"
 
-    monkeypatch.setattr(llm, "stream_completion", capture_profile)
+    monkeypatch.setattr(agent.llm, "stream_completion", capture_profile)
     first = client.post(
         "/api/chat/tasks",
         json={"message": "我是 Java 开发", "model": "test-model"},
@@ -219,7 +251,7 @@ def test_conversations_are_isolated_between_users(
     async def fake_stream(message: str, model: str, preferences=None, profile=None, context_messages=None):
         yield "ok"
 
-    monkeypatch.setattr(llm, "stream_completion", fake_stream)
+    monkeypatch.setattr(agent.llm, "stream_completion", fake_stream)
     created = client.post(
         "/api/chat/tasks", json={"message": "demo secret", "model": "test-model"}
     ).json()
@@ -251,7 +283,7 @@ def test_programming_profile_is_reused_across_conversations(
         received_languages.append(profile.programming_language if profile else None)
         yield "ok"
 
-    monkeypatch.setattr(llm, "stream_completion", capture_profile)
+    monkeypatch.setattr(agent.llm, "stream_completion", capture_profile)
     first = java_client.post(
         "/api/chat/tasks",
         json={"message": "我是 Python 开发", "model": "test-model"},
@@ -282,7 +314,7 @@ def test_explicit_skills_are_visible_with_source_and_confidence(
     async def fake_stream(message: str, model: str, preferences=None, profile=None, context_messages=None):
         yield "ok"
 
-    monkeypatch.setattr(llm, "stream_completion", fake_stream)
+    monkeypatch.setattr(agent.llm, "stream_completion", fake_stream)
     created = admin.post(
         "/api/chat/tasks",
         json={
@@ -313,7 +345,7 @@ def test_later_turn_receives_previous_conversation_messages(
         received_contexts.append(context_messages)
         yield "第一个回答" if len(received_contexts) == 1 else "第二个回答"
 
-    monkeypatch.setattr(llm, "stream_completion", capture_context)
+    monkeypatch.setattr(agent.llm, "stream_completion", capture_context)
     first = client.post(
         "/api/chat/tasks",
         json={"message": "接口为什么报错？", "model": "test-model"},

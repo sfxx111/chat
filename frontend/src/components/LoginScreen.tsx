@@ -25,7 +25,7 @@ export function LoginScreen({ loading, error, onLogin }: LoginScreenProps) {
       <form className="login-form" onSubmit={submit}>
         <div className="login-brand">
           <BrandMark size="large" />
-          <div><strong>虾聊</strong><span>XiaXia AI</span></div>
+          <div><strong>研效 AI</strong><span>AI Dev Assistant</span></div>
         </div>
         <h1>登录</h1>
         <label>

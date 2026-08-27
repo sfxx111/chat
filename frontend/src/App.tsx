@@ -2,16 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 import { Menu, RotateCcw } from "lucide-react";
 
 import { fetchCurrentUser, login, logout, updateResponseLanguage } from "./api/auth";
+import { fetchInterviews } from "./api/career";
 import { deleteConversation, fetchConversations } from "./api/conversations";
 import { fetchModels } from "./api/models";
 import { ChatComposer } from "./components/ChatComposer";
+import { GrowthPanel } from "./components/GrowthPanel";
 import { LanguageSelector } from "./components/LanguageSelector";
 import { LoginScreen } from "./components/LoginScreen";
 import { MessageList } from "./components/MessageList";
 import { ModelSelector } from "./components/ModelSelector";
 import { Sidebar } from "./components/Sidebar";
 import { useChatStream } from "./hooks/useChatStream";
-import type { AuthUser, ChatStatus, ConversationSummary, UserPreferences } from "./types/chat";
+import type { AuthUser, ChatStatus, ConversationSummary, InterviewItem, UserPreferences } from "./types/chat";
 
 
 const DEFAULT_PREFERENCES: UserPreferences = {
@@ -44,6 +46,7 @@ function Workspace({ user, onLogout }: WorkspaceProps) {
   const [selectedModel, setSelectedModel] = useState("");
   const [modelError, setModelError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [interviews, setInterviews] = useState<InterviewItem[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [preferences, setPreferences] = useState<UserPreferences>({
     ...DEFAULT_PREFERENCES,
@@ -65,6 +68,10 @@ function Workspace({ user, onLogout }: WorkspaceProps) {
   useEffect(() => {
     fetchConversations().then(setConversations).catch(() => setConversations([]));
   }, [chat.historyVersion]);
+
+  useEffect(() => {
+    fetchInterviews().then(setInterviews).catch(() => setInterviews([]));
+  }, []);
 
   const statusText = useMemo(() => {
     if (modelError) return modelError;
@@ -100,55 +107,63 @@ function Workspace({ user, onLogout }: WorkspaceProps) {
       />
       {sidebarOpen && <button className="sidebar-scrim" aria-label="关闭侧栏" onClick={() => setSidebarOpen(false)} />}
 
-      <main className="chat-workspace">
-        <header className="chat-header">
-          <button className="quiet-icon mobile-menu" type="button" title="打开侧栏" onClick={() => setSidebarOpen(true)}>
-            <Menu size={19} />
-          </button>
-          <div className="chat-title">
-            <strong>{chat.conversationId ? "当前对话" : "新对话"}</strong>
-            <span>{statusText}</span>
-          </div>
-          <div className="header-actions">
-            <LanguageSelector
-              value={preferences.language}
-              disabled={chat.isGenerating}
-              onChange={(language) => {
-                setPreferences((current) => ({ ...current, language }));
-                void updateResponseLanguage(language).catch(() => {
-                  setPreferences((current) => ({ ...current, language: user.response_language }));
-                });
-              }}
-            />
-            <ModelSelector
-              models={models}
-              value={selectedModel}
-              disabled={chat.isGenerating || models.length === 0}
-              onChange={setSelectedModel}
-            />
-          </div>
-        </header>
+      <main className="workspace-layout">
+        <section className="chat-workspace">
+          <header className="chat-header">
+            <button className="quiet-icon mobile-menu" type="button" title="打开侧栏" onClick={() => setSidebarOpen(true)}>
+              <Menu size={19} />
+            </button>
+            <div className="chat-title">
+              <strong>{chat.conversationId ? "当前对话" : "新对话"}</strong>
+              <span>{statusText}</span>
+            </div>
+            <div className="header-actions">
+              <LanguageSelector
+                value={preferences.language}
+                disabled={chat.isGenerating}
+                onChange={(language) => {
+                  setPreferences((current) => ({ ...current, language }));
+                  void updateResponseLanguage(language).catch(() => {
+                    setPreferences((current) => ({ ...current, language: user.response_language }));
+                  });
+                }}
+              />
+              <ModelSelector
+                models={models}
+                value={selectedModel}
+                disabled={chat.isGenerating || models.length === 0}
+                onChange={setSelectedModel}
+              />
+            </div>
+          </header>
 
-        <MessageList messages={chat.messages} isGenerating={chat.isGenerating} />
+          <MessageList messages={chat.messages} isGenerating={chat.isGenerating} />
 
-        <section className="composer-dock">
-          <div className="composer-status">
-            <span className={`status-dot status-${chat.status}`} aria-hidden="true" />
-            <span>{statusText}</span>
-            {chat.canRetry && (
-              <button className="retry-button" type="button" onClick={chat.retryGeneration}>
-                <RotateCcw size={14} /> 重新生成
-              </button>
-            )}
-          </div>
-          <ChatComposer
-            disabled={!selectedModel || Boolean(modelError)}
-            isGenerating={chat.isGenerating}
-            onSend={(message) => chat.sendMessage(message, selectedModel, preferences)}
-            onStop={chat.stopGeneration}
-          />
-          <p className="composer-note">虾聊可能会犯错，请核查重要信息</p>
+          <section className="composer-dock">
+            <div className="composer-status">
+              <span className={`status-dot status-${chat.status}`} aria-hidden="true" />
+              <span>{statusText}</span>
+              {chat.canRetry && (
+                <button className="retry-button" type="button" onClick={chat.retryGeneration}>
+                  <RotateCcw size={14} /> 重新生成
+                </button>
+              )}
+            </div>
+            <ChatComposer
+              disabled={!selectedModel || Boolean(modelError)}
+              isGenerating={chat.isGenerating}
+              onSend={(message) => chat.sendMessage(message, selectedModel, preferences)}
+              onStop={chat.stopGeneration}
+            />
+            <p className="composer-note">AI 生成内容仅供研发参考，请核查关键结论</p>
+          </section>
         </section>
+        <GrowthPanel
+          disabled={chat.isGenerating || !selectedModel || Boolean(modelError)}
+          interviews={interviews}
+          onInterviewsChange={setInterviews}
+          onPrompt={(message) => chat.sendMessage(message, selectedModel, preferences)}
+        />
       </main>
     </div>
   );
